@@ -9,7 +9,7 @@
 # ==============================================================================
 
 # --- Repository & Official Upstream Configuration ---
-MANAGER_VERSION="2.0.0"
+MANAGER_VERSION="2.1.0"
 EASYTIER_REPO="EasyTier/EasyTier"
 INSTALLER_REPO="jimzeng99-cyber/WG"
 SELF_SCRIPT_RAW_URL="${SCRIPT_URL:-https://raw.githubusercontent.com/${INSTALLER_REPO}/main/easytier.sh}"
@@ -313,10 +313,74 @@ get_os_asset_prefix() {
     esac
 }
 
-get_installed_version() {
+find_core_bin() {
     if [ -x "${INSTALL_DIR}/${CORE_BINARY_NAME}" ]; then
+        printf '%s' "${INSTALL_DIR}/${CORE_BINARY_NAME}"
+        return 0
+    elif [ -x "/opt/easytier/bin/${CORE_BINARY_NAME}" ]; then
+        printf '%s' "/opt/easytier/bin/${CORE_BINARY_NAME}"
+        return 0
+    elif command -v "$CORE_BINARY_NAME" >/dev/null 2>&1; then
+        command -v "$CORE_BINARY_NAME"
+        return 0
+    fi
+    return 1
+}
+
+find_cli_bin() {
+    if [ -x "${INSTALL_DIR}/${CLI_BINARY_NAME}" ]; then
+        printf '%s' "${INSTALL_DIR}/${CLI_BINARY_NAME}"
+        return 0
+    elif [ -x "/opt/easytier/bin/${CLI_BINARY_NAME}" ]; then
+        printf '%s' "/opt/easytier/bin/${CLI_BINARY_NAME}"
+        return 0
+    elif command -v "$CLI_BINARY_NAME" >/dev/null 2>&1; then
+        command -v "$CLI_BINARY_NAME"
+        return 0
+    fi
+    return 1
+}
+
+run_easytier_cli() {
+    local cli_bin=""
+    if ! cli_bin=$(find_cli_bin); then
+        msg_err "$(t "未检测到 easytier-cli，请先运行 'sudo et upgrade' 安装核心程序。" "easytier-cli not found. Run 'sudo et upgrade' first.")"
+        return 1
+    fi
+
+    # Automatically hoist easytier-cli top-level options (-v, --no-trunc, -o, -p) so `et peer -v` works naturally
+    local global_opts=()
+    local sub_args=()
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -v|--verbose|--no-trunc)
+                global_opts+=("$1")
+                shift
+                ;;
+            -o|--output|-p|--rpc-portal)
+                if [ "$#" -ge 2 ]; then
+                    global_opts+=("$1" "$2")
+                    shift 2
+                else
+                    sub_args+=("$1")
+                    shift
+                fi
+                ;;
+            *)
+                sub_args+=("$1")
+                shift
+                ;;
+        esac
+    done
+
+    "$cli_bin" ${global_opts[@]+"${global_opts[@]}"} ${sub_args[@]+"${sub_args[@]}"}
+}
+
+get_installed_version() {
+    local core_bin=""
+    if core_bin=$(find_core_bin); then
         local raw_ver
-        raw_ver=$("${INSTALL_DIR}/${CORE_BINARY_NAME}" --version 2>/dev/null | head -n 1 | awk '{print $2}')
+        raw_ver=$("$core_bin" --version 2>/dev/null | head -n 1 | awk '{print $2}')
         if [ -n "$raw_ver" ]; then
             printf '%s\n' "$raw_ver"
             return 0
@@ -357,7 +421,7 @@ get_network_summary() {
 }
 
 check_installed() {
-    if [ ! -x "${INSTALL_DIR}/${CORE_BINARY_NAME}" ]; then
+    if ! find_core_bin >/dev/null 2>&1; then
         msg_warn "$(t "EasyTier 尚未安装，请先选择 [1] 安装核心程序。" "EasyTier is not installed yet. Please select [1] first.")"
         return 1
     fi
@@ -517,11 +581,12 @@ migrate_legacy_config() {
 validate_config_with_core() {
     local file="$1"
     [ -f "$file" ] || return 0
-    [ -x "${INSTALL_DIR}/${CORE_BINARY_NAME}" ] || return 0
+    local core_bin=""
+    core_bin=$(find_core_bin) || return 0
 
-    if "${INSTALL_DIR}/${CORE_BINARY_NAME}" --help 2>&1 | grep -q -- "--check-config"; then
+    if "$core_bin" --help 2>&1 | grep -q -- "--check-config"; then
         local check_out=""
-        if ! check_out=$("${INSTALL_DIR}/${CORE_BINARY_NAME}" -c "$file" --check-config 2>&1); then
+        if ! check_out=$("$core_bin" -c "$file" --check-config 2>&1); then
             msg_warn "$(t "配置文件预检未通过，详情如下:" "Configuration pre-check failed:")"
             printf '%s\n' "$check_out"
             return 1
@@ -844,15 +909,26 @@ status_service() {
 }
 
 log_service() {
-    msg_info "$(t "按 Ctrl+C 退出实时日志..." "Press Ctrl+C to stop following logs...")"
-    if [[ "$OS_TYPE" == "linux" ]]; then
-        journalctl -u "${SERVICE_NAME}" -n 50 -f --no-pager
-    else
-        if [ -f "${LOG_FILE}" ]; then
+    local mode="${1:--f}"
+    if [ "$mode" = "-f" ]; then
+        msg_info "$(t "按 Ctrl+C 退出实时日志..." "Press Ctrl+C to stop following logs...")"
+        if [[ "$OS_TYPE" == "linux" ]]; then
+            journalctl -u "${SERVICE_NAME}" -n 60 -f --no-pager
+        elif [ -f "${LOG_FILE}" ]; then
             msg_info "$(t "日志文件" "Log file"): ${LOG_FILE}"
-            tail -n 50 -f "${LOG_FILE}"
+            tail -n 60 -f "${LOG_FILE}"
         elif [ -d "/var/log/easytier" ]; then
-            tail -n 50 -f /var/log/easytier/*.log
+            tail -n 60 -f /var/log/easytier/*.log
+        else
+            msg_warn "$(t "日志文件尚不存在: ${LOG_FILE}" "Log file does not exist yet: ${LOG_FILE}")"
+        fi
+    else
+        if [[ "$OS_TYPE" == "linux" ]]; then
+            journalctl -u "${SERVICE_NAME}" -n 60 --no-pager
+        elif [ -f "${LOG_FILE}" ]; then
+            tail -n 60 "${LOG_FILE}"
+        elif [ -d "/var/log/easytier" ]; then
+            tail -n 60 /var/log/easytier/*.log
         else
             msg_warn "$(t "日志文件尚不存在: ${LOG_FILE}" "Log file does not exist yet: ${LOG_FILE}")"
         fi
@@ -1189,6 +1265,7 @@ configure_mirror_proxy() {
 }
 
 update_self_script() {
+    local reload_mode="${1:-}"
     section_title "$(t "更新 et 管理脚本自身" "Self-Update et Manager Script")"
     local tmp_script
     tmp_script=$(mktemp "${TMPDIR:-/tmp}/easytier-self.XXXXXX.sh") || return 1
@@ -1216,9 +1293,13 @@ update_self_script() {
     ln -sfn "$PERMANENT_SCRIPT_PATH" "$SHORTCUT_ET"
     ln -sfn "$PERMANENT_SCRIPT_PATH" "$SHORTCUT_ET_UPPER"
 
-    msg_ok "$(t "et 管理脚本已更新至最新版，正在重新加载控制台..." "et script updated to latest version; reloading console...")"
-    sleep 1
-    exec bash "$PERMANENT_SCRIPT_PATH"
+    if [ "$reload_mode" = "--reload-menu" ]; then
+        msg_ok "$(t "et 管理脚本已更新至最新版，正在重新加载控制台..." "et script updated to latest version; reloading console...")"
+        sleep 1
+        exec bash "$PERMANENT_SCRIPT_PATH"
+    else
+        msg_ok "$(t "et 管理脚本已更新至最新版。" "et manager script updated to latest version.")"
+    fi
 }
 
 create_default_config() {
@@ -1451,12 +1532,16 @@ manage_service() {
 }
 
 uninstall_easytier() {
+    local skip_confirm="${1:-}"
     section_title "$(t "卸载 EasyTier" "Uninstall EasyTier")"
-    local confirm="n"
-    read -r -p "  $(t "警告：将停止服务并删除核心程序与配置文件，确认卸载? [y/N]: " "WARNING: Stop service and delete binaries & config? [y/N]: ")" confirm || return 0
-    if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
-        msg_info "$(t "已取消卸载。" "Uninstall cancelled.")"
-        return 0
+
+    if [ "$skip_confirm" != "--yes" ] && [ "$skip_confirm" != "-y" ]; then
+        local confirm="n"
+        read -r -p "  $(t "警告：将停止服务并删除核心程序与配置文件，确认卸载? [y/N]: " "WARNING: Stop service and delete binaries & config? [y/N]: ")" confirm || return 0
+        if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
+            msg_info "$(t "已取消卸载。" "Uninstall cancelled.")"
+            return 0
+        fi
     fi
 
     msg_info "$(t "正在停止并移除系统服务..." "Stopping and disabling service...")"
@@ -1466,10 +1551,14 @@ uninstall_easytier() {
     rm -f "${SERVICE_FILE}" "/Library/LaunchDaemons/io.easytier.core.plist" "${INSTALL_DIR}/${CORE_BINARY_NAME}" "${INSTALL_DIR}/${CLI_BINARY_NAME}"
     rm -rf "${CONFIG_DIR}" "/opt/easytier" "/var/log/easytier"
 
-    local rm_et="n"
-    read -r -p "  $(t "是否同时移除 et / ET 管理命令? [y/N]: " "Also remove et / ET shortcut & manager script? [y/N]: ")" rm_et || true
-    if [[ "$rm_et" == "y" || "$rm_et" == "Y" ]]; then
+    if [ "$skip_confirm" = "--yes" ] || [ "$skip_confirm" = "-y" ]; then
         remove_shortcut
+    else
+        local rm_et="n"
+        read -r -p "  $(t "是否同时移除 et / ET 管理命令? [y/N]: " "Also remove et / ET shortcut & manager script? [y/N]: ")" rm_et || true
+        if [[ "$rm_et" == "y" || "$rm_et" == "Y" ]]; then
+            remove_shortcut
+        fi
     fi
 
     reload_service_daemon
@@ -1529,15 +1618,26 @@ print_cli_help() {
     cat << EOF
 EasyTier Manager (et v${MANAGER_VERSION}) — https://github.com/${INSTALLER_REPO}
 
-Usage / 用法:
-  sudo et                  $(t "打开中英双语交互式控制台" "Open bilingual interactive console")
-  sudo et upgrade          $(t "直接安装或升级至官方最新 EasyTier" "Install or upgrade official EasyTier core")
-  sudo et status           $(t "查看系统服务运行状态" "Show EasyTier service status")
-  sudo et restart          $(t "重启 EasyTier 服务（含自动配置兼容检查）" "Restart EasyTier service")
-  sudo et peer             $(t "查看对端节点连接与路由表" "Show mesh peers and routes")
-  sudo et log              $(t "实时查看服务运行日志" "Follow live service logs")
-  sudo et self-update      $(t "在线更新 et 管理脚本自身" "Update et manager script itself")
-  sudo et lang <zh|en>     $(t "切换并保存界面语言 (中文 / English)" "Switch and save UI language (zh / en)")
+$(t "控制台与服务命令" "Console & Service Commands"):
+  et / et menu             $(t "打开中英双语交互式控制台" "Open bilingual interactive console")
+  et upgrade [--version X] $(t "安装或升级至官方最新 EasyTier" "Install or upgrade official EasyTier core")
+  et status                $(t "查看系统服务运行状态" "Show EasyTier service status")
+  et start | stop | restart $(t "启动 / 停止 / 平滑重启服务" "Start / stop / restart service")
+  et enable | disable      $(t "开启 / 关闭开机自启" "Enable / disable boot auto-start")
+  et log [-f]              $(t "查看最近日志（加 -f 实时跟踪）" "Show recent logs (-f to follow live)")
+  et config [show|edit|path|check] $(t "查看 / 编辑 / 校验配置文件" "View / edit / validate config file")
+  et self-update           $(t "在线更新 et 管理脚本自身" "Update et manager script itself")
+  et lang <zh|en>          $(t "切换并保存界面语言 (中文 / English)" "Switch and save UI language (zh / en)")
+  et version               $(t "查看管理器与核心版本" "Show manager and core versions")
+
+$(t "组网实时查询命令 (直通 easytier-cli，支持附加参数如 -v / -o json)" "Mesh Inspection Commands (forwarded to easytier-cli)"):
+  et peer                  $(t "查看对端节点连接列表" "Show connected mesh peers")
+  et node                  $(t "查看本机节点运行信息与虚拟 IP" "Inspect local node status & virtual IP")
+  et route                 $(t "查看虚拟网路由表" "Show virtual mesh route table")
+  et stun                  $(t "执行 NAT 类型与 STUN 探测" "Run NAT / STUN test")
+  et stats                 $(t "查看流量与运行统计指标" "Show traffic & runtime statistics")
+  et vpn-portal | dns | acl | port-forward | connector | peer-center
+  et cli <args...>         $(t "透传任意 easytier-cli 原生子命令" "Pass arbitrary args to easytier-cli")
 
 Environment Variables / 环境变量:
   ET_VERSION=v2.7.2        $(t "指定安装目标版本" "Pin target EasyTier release tag")
@@ -1550,10 +1650,38 @@ main() {
     init_preferences
     init_platform
 
-    case "${1:-}" in
+    local subcmd="${1:-}"
+
+    # Read-only & direct easytier-cli pass-through commands (instant, no root or curl check needed)
+    case "$subcmd" in
         -h|--help|help)
             print_cli_help
             exit 0
+            ;;
+        -v|--version|version)
+            printf "easytier-manager : v%s\n" "$MANAGER_VERSION"
+            printf "easytier-core    : %s\n" "$(get_installed_version || t "未安装" "not installed")"
+            exit 0
+            ;;
+        peer|peers)
+            shift
+            run_easytier_cli peer "$@"
+            exit $?
+            ;;
+        route|routes)
+            shift
+            run_easytier_cli route "$@"
+            exit $?
+            ;;
+        node|stun|stats|connector|mapped-listener|peer-center|vpn-portal|dns|acl|port-forward|whitelist|logger|credential)
+            shift
+            run_easytier_cli "$subcmd" "$@"
+            exit $?
+            ;;
+        cli)
+            shift
+            run_easytier_cli "$@"
+            exit $?
             ;;
     esac
 
@@ -1563,10 +1691,27 @@ main() {
         exec </dev/tty 2>/dev/null || true
     fi
 
-    check_dependencies
-
-    case "${1:-}" in
+    case "$subcmd" in
+        ""|menu)
+            check_dependencies
+            ;;
         install|update|upgrade)
+            shift
+            while [ "$#" -gt 0 ]; do
+                case "$1" in
+                    --version|-v)
+                        [ "$#" -ge 2 ] && ET_VERSION="$2" && shift 2 || shift
+                        ;;
+                    v[0-9]*|[0-9]*)
+                        ET_VERSION="$1"
+                        shift
+                        ;;
+                    *)
+                        shift
+                        ;;
+                esac
+            done
+            check_dependencies
             install_easytier
             exit $?
             ;;
@@ -1586,20 +1731,74 @@ main() {
             restart_service && msg_ok "$(t "服务已重启。" "Service restarted.")"
             exit $?
             ;;
-        log|logs)
-            log_service
+        enable)
+            enable_service
             exit $?
             ;;
-        peer|peers)
-            if check_installed; then
-                "${INSTALL_DIR}/${CLI_BINARY_NAME}" peer
-                echo ""
-                "${INSTALL_DIR}/${CLI_BINARY_NAME}" route 2>/dev/null || true
+        disable)
+            disable_service
+            exit $?
+            ;;
+        log|logs)
+            shift
+            if [ "${1:-}" = "-f" ] || [ "${1:-}" = "--follow" ]; then
+                log_service "-f"
+            else
+                log_service "--recent"
             fi
             exit $?
             ;;
+        config)
+            case "${2:-show}" in
+                path)
+                    printf '%s\n' "$CONFIG_FILE"
+                    ;;
+                edit)
+                    edit_config_interactive
+                    ;;
+                check)
+                    if validate_config_with_core "$CONFIG_FILE"; then
+                        msg_ok "$(t "配置文件校验通过: ${CONFIG_FILE}" "Configuration valid: ${CONFIG_FILE}")"
+                    else
+                        exit 1
+                    fi
+                    ;;
+                show|*)
+                    if [ -f "$CONFIG_FILE" ]; then
+                        cat "$CONFIG_FILE"
+                    else
+                        msg_warn "$(t "配置文件不存在: ${CONFIG_FILE}" "Configuration file not found: ${CONFIG_FILE}")"
+                        exit 1
+                    fi
+                    ;;
+            esac
+            exit 0
+            ;;
+        proxy)
+            if [ -n "${2:-}" ]; then
+                if [ "$2" = "clear" ] || [ "$2" = "--clear" ] || [ "$2" = "none" ]; then
+                    GITHUB_PROXY=""
+                    rm -f "$PROXY_PREF_FILE" 2>/dev/null || true
+                    msg_ok "$(t "已清除镜像设置，恢复官方直连优先。" "Mirror cleared; restored GitHub Direct first.")"
+                else
+                    GITHUB_PROXY="${2%/}"
+                    mkdir -p "$SCRIPT_INSTALL_DIR" 2>/dev/null || true
+                    printf '%s\n' "$GITHUB_PROXY" > "$PROXY_PREF_FILE"
+                    msg_ok "$(t "已设置优先镜像: ${GITHUB_PROXY}" "Preferred mirror set to: ${GITHUB_PROXY}")"
+                fi
+            else
+                configure_mirror_proxy
+            fi
+            exit 0
+            ;;
         self-update)
+            check_dependencies
             update_self_script
+            exit $?
+            ;;
+        uninstall|remove)
+            shift
+            uninstall_easytier "${1:-}"
             exit $?
             ;;
         lang)
@@ -1609,6 +1808,10 @@ main() {
                 *) toggle_lang ;;
             esac
             exit 0
+            ;;
+        *)
+            msg_err "$(t "未知子命令: ${subcmd}（运行 'et help' 查看全部支持的命令）" "Unknown command: ${subcmd} (run 'et help' for usage)")"
+            exit 1
             ;;
     esac
 
@@ -1666,15 +1869,15 @@ main() {
             7)
                 if check_installed; then
                     section_title "$(t "本机节点状态 (Node)" "Local Node Info")"
-                    "${INSTALL_DIR}/${CLI_BINARY_NAME}" node 2>/dev/null || true
+                    run_easytier_cli node 2>/dev/null || true
                     section_title "$(t "对端节点连接状态 (Peers)" "Mesh Peers")"
-                    "${INSTALL_DIR}/${CLI_BINARY_NAME}" peer
+                    run_easytier_cli peer
                     section_title "$(t "虚拟网路由表 (Routes)" "Mesh Routes")"
-                    "${INSTALL_DIR}/${CLI_BINARY_NAME}" route 2>/dev/null || true
+                    run_easytier_cli route 2>/dev/null || true
                 fi
                 ;;
             8) configure_mirror_proxy ;;
-            9) update_self_script ;;
+            9) update_self_script --reload-menu ;;
             10) uninstall_easytier ;;
             l|L)
                 toggle_lang

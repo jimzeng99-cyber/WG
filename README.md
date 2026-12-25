@@ -44,7 +44,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/jimzeng99-cybe
 
 ```text
 ╭─────────────────────────────────────────────────────────────────
-│  EasyTier Manager v2.0.0 · 官方核心组网控制台   [中文 ⇄ EN [L]]
+│  EasyTier Manager v2.1.0 · 官方核心组网控制台   [中文 ⇄ EN [L]]
 ├─────────────────────────────────────────────────────────────────
 │  系统平台 : linux (x86_64)    核心版本 : 2.7.2-2d5d1c9e-20261223
 │  服务状态 : ● 运行中          开机自启 : 已开启
@@ -54,16 +54,20 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/jimzeng99-cybe
 
 日常命令行快捷操作：
 
-```bash
-sudo et               # 打开可视化双语交互控制台（按 L 一键切换中/英文）
-sudo et upgrade       # 直接安装或升级官方最新 EasyTier 核心
-sudo et status        # 查看服务运行状态
-sudo et restart       # 平滑重启服务（含自动配置兼容检查）
-sudo et peer          # 查看组网对端节点与路由表
-sudo et log           # 实时跟踪运行日志
-sudo et self-update   # 在线更新 et 管理脚本自身
-sudo et lang en       # 切换为英文界面（sudo et lang zh 切回中文）
-```
+| 命令 | 说明 |
+| --- | --- |
+| `et` | 打开可视化双语交互控制台（按 `L` 一键切换中/英文） |
+| `et upgrade` / `et install [--version v2.7.2]` | 直接安装或升级官方最新 EasyTier 核心 |
+| `et start` / `et stop` / `et restart` | 启动 / 停止 / 重启 EasyTier 系统服务 |
+| `et enable` / `et disable` | 开启 / 关闭开机自启 |
+| `et status` | 查看系统守护进程运行状态 |
+| `et peers` / `et routes` / `et node` | 查询已连接对等节点、路由表与本机节点状态（亦支持单数 `et peer` / `et route` 及 `-v` / `-o json`） |
+| `et config [show\|edit\|path\|check]` | 查看内容、调用编辑器修改、打印路径或校验配置 |
+| `et logs [-f]` | 查看服务运行日志（加 `-f` 实时跟随输出） |
+| `et proxy [<URL>\|--clear]` | 设置或清除 GitHub 下载加速镜像前缀 |
+| `et self-update` | 在线更新 `et` 管理脚本自身 |
+| `et uninstall [--yes]` | 停止服务并彻底清理二进制、配置文件及快捷命令 |
+| `et lang <en\|zh>` | 切换并保存界面语言（英文 / 中文） |
 
 ---
 
@@ -93,11 +97,11 @@ curl -fsSL https://raw.githubusercontent.com/jimzeng99-cyber/WG/main/install-et-
 | Command | Description |
 | --- | --- |
 | `sudo et` | Launch interactive bilingual console (`[L]` toggles Chinese/English) |
+| `et peer` / `et node` / `et route` | Direct pass-through to `easytier-cli` (supports `-v`, `-o json`, `stun`, `stats`, etc.) |
 | `sudo et upgrade` | Install or upgrade official EasyTier Core (`ET_VERSION=v2.7.2` optional) |
 | `sudo et status` | Check system service status (`systemd` / `OpenRC` / `launchd` / `rc.d`) |
 | `sudo et restart` | Validate config compatibility & restart service |
-| `sudo et peer` | Inspect local node, connected mesh peers, and virtual route table |
-| `sudo et log` | Tail live service logs |
+| `sudo et log` | Tail live service logs (`-n` for recent lines without follow) |
 | `sudo et self-update` | Update `et` manager script from `jimzeng99-cyber/WG` |
 | `sudo et lang <en\|zh>` | Persist preferred UI language (`en` or `zh`) |
 
