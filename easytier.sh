@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 
 # ==============================================================================
-# EasyTier Manager · Cross-Platform P2P Mesh Installer & Console
-# Repository : https://github.com/jimzeng99-cyber/easytier-installer
+# EasyTier Manager · Cross-Platform Official Mesh Installer & Bilingual Console
+# Repository : https://github.com/jimzeng99-cyber/WG
 # Upstream   : https://github.com/EasyTier/EasyTier (100% Official Releases)
 # Platforms  : Debian / Ubuntu / CentOS / Rocky / Arch / Alpine / macOS / FreeBSD
 # Shell      : Compatible with Bash 3.2+ (macOS native) & Linux Bash 4/5
 # ==============================================================================
 
 # --- Repository & Official Upstream Configuration ---
+MANAGER_VERSION="2.0.0"
 EASYTIER_REPO="EasyTier/EasyTier"
-INSTALLER_REPO="jimzeng99-cyber/easytier-installer"
+INSTALLER_REPO="jimzeng99-cyber/WG"
 SELF_SCRIPT_RAW_URL="${SCRIPT_URL:-https://raw.githubusercontent.com/${INSTALLER_REPO}/main/easytier.sh}"
 
-# Optional fallback mirrors ONLY when direct GitHub connection is unreachable/throttled
-# Every downloaded release archive is verified against official SHA256SUMS + ZIP test.
+# Automatic fallback mirrors ONLY when direct GitHub connection fails/throttles.
+# All archives are verified against official SHA256SUMS + ZIP test before install.
 GITHUB_PROXIES=(
     "https://gh-proxy.com"
     "https://ghproxy.net"
@@ -32,11 +33,12 @@ CYAN="\033[1;36m"
 WHITE="\033[1;37m"
 NC="\033[0m"
 
-# --- Paths & Filenames ---
+# --- Paths & State Files ---
 INSTALL_DIR="/usr/local/bin"
 SCRIPT_INSTALL_DIR="/usr/local/sbin"
 PERMANENT_SCRIPT_PATH="${SCRIPT_INSTALL_DIR}/easytier.sh"
 LANG_PREF_FILE="${SCRIPT_INSTALL_DIR}/.easytier_et_lang"
+PROXY_PREF_FILE="${SCRIPT_INSTALL_DIR}/.easytier_et_proxy"
 CONFIG_DIR="/etc/easytier"
 CONFIG_FILE="${CONFIG_DIR}/easytier.toml"
 CORE_BINARY_NAME="easytier-core"
@@ -59,7 +61,7 @@ GITHUB_WEB_LATEST="https://github.com/${EASYTIER_REPO}/releases/latest"
 # Bilingual & UI Presentation Helpers
 # ==============================================================================
 
-init_lang() {
+init_preferences() {
     local lang_val="${ET_LANG:-}"
     if [ -z "$lang_val" ] && [ -f "$LANG_PREF_FILE" ]; then
         IFS= read -r lang_val < "$LANG_PREF_FILE" 2>/dev/null || true
@@ -69,6 +71,14 @@ init_lang() {
         zh|ZH|zh_*|ZH_*) UI_LANG="zh" ;;
         *) UI_LANG="zh" ;;
     esac
+
+    if [ -z "${GITHUB_PROXY:-}" ] && [ -f "$PROXY_PREF_FILE" ]; then
+        local saved_proxy=""
+        IFS= read -r saved_proxy < "$PROXY_PREF_FILE" 2>/dev/null || true
+        if [ -n "$saved_proxy" ]; then
+            GITHUB_PROXY="$saved_proxy"
+        fi
+    fi
 }
 
 save_lang() {
@@ -114,7 +124,7 @@ msg_err()  { printf "  ${RED}[ERR ]${NC} %b\n" "$*" >&2; }
 msg_step() { printf "\n  ${CYAN}▸ %b${NC}\n" "$*"; }
 
 # ==============================================================================
-# System & Path Helpers
+# System, Binary & Config Path Discovery
 # ==============================================================================
 
 cleanup_elevated_script() {
@@ -158,6 +168,9 @@ init_platform() {
             ;;
         Darwin)
             OS_TYPE="macos"
+            if [ -f "/Library/LaunchDaemons/io.easytier.core.plist" ] && [ ! -f "/Library/LaunchDaemons/com.easytier.core.plist" ]; then
+                SERVICE_LABEL="io.easytier.core"
+            fi
             SERVICE_FILE="/Library/LaunchDaemons/${SERVICE_LABEL}.plist"
             ;;
         FreeBSD)
@@ -169,6 +182,16 @@ init_platform() {
             exit 1
             ;;
     esac
+
+    # Seamlessly detect existing config file location (/etc/easytier/config.toml or easytier.toml or macOS /usr/local/etc/easytier/config.toml)
+    if [ -f "${CONFIG_DIR}/config.toml" ] && [ ! -f "${CONFIG_DIR}/easytier.toml" ]; then
+        CONFIG_FILE="${CONFIG_DIR}/config.toml"
+    elif [ "$OS_TYPE" = "macos" ] && [ -f "/usr/local/etc/easytier/config.toml" ] && [ ! -f "${CONFIG_DIR}/easytier.toml" ]; then
+        CONFIG_DIR="/usr/local/etc/easytier"
+        CONFIG_FILE="${CONFIG_DIR}/config.toml"
+    elif [ -f "$SERVICE_FILE" ] && grep -q '/etc/easytier/config.toml' "$SERVICE_FILE" 2>/dev/null; then
+        CONFIG_FILE="/etc/easytier/config.toml"
+    fi
 }
 
 ensure_root() {
@@ -183,7 +206,7 @@ ensure_root() {
     if [ -f "$script_path" ] && [ -r "$script_path" ]; then
         resolved_script=$(resolve_path "$script_path")
         msg_warn "$(t "检测到当前非 root 权限，正在通过 sudo 提权运行..." "Non-root session detected, elevating via sudo...")"
-        exec sudo env ET_LANG="${ET_LANG:-}" EASYTIER_ORIGIN_SCRIPT="${resolved_script:-$script_path}" bash "${resolved_script:-$script_path}" "$@"
+        exec sudo env ET_LANG="${ET_LANG:-}" GITHUB_PROXY="${GITHUB_PROXY:-}" EASYTIER_ORIGIN_SCRIPT="${resolved_script:-$script_path}" bash "${resolved_script:-$script_path}" "$@"
     fi
 
     if [ -r "$script_path" ]; then
@@ -196,7 +219,7 @@ ensure_root() {
         }
         chmod 700 "$temp_script"
         msg_warn "$(t "检测到当前非 root 权限，正在通过 sudo 重新运行..." "Non-root session detected, re-running via sudo...")"
-        exec sudo env ET_LANG="${ET_LANG:-}" EASYTIER_ELEVATED_SCRIPT="$temp_script" bash "$temp_script" "$@"
+        exec sudo env ET_LANG="${ET_LANG:-}" GITHUB_PROXY="${GITHUB_PROXY:-}" EASYTIER_ELEVATED_SCRIPT="$temp_script" bash "$temp_script" "$@"
     fi
 
     msg_err "$(t "此脚本必须以 root 或 sudo 权限运行。" "This script must be run as root or with sudo.")"
@@ -264,7 +287,7 @@ get_arch() {
         x86_64|amd64)   echo "x86_64" ;;
         aarch64|arm64)  echo "aarch64" ;;
         armv7l|armv7)
-            if grep -qE "vfp|neon|eabihf" /proc/cpuinfo 2>/dev/null; then
+            if [ -e /lib/ld-linux-armhf.so.3 ] || [ -e /usr/lib/arm-linux-gnueabihf ] || grep -qE "vfp|neon|eabihf" /proc/cpuinfo 2>/dev/null; then
                 echo "armv7hf"
             else
                 echo "armv7"
@@ -334,7 +357,7 @@ get_network_summary() {
 }
 
 check_installed() {
-    if [ ! -f "${INSTALL_DIR}/${CORE_BINARY_NAME}" ]; then
+    if [ ! -x "${INSTALL_DIR}/${CORE_BINARY_NAME}" ]; then
         msg_warn "$(t "EasyTier 尚未安装，请先选择 [1] 安装核心程序。" "EasyTier is not installed yet. Please select [1] first.")"
         return 1
     fi
@@ -358,7 +381,7 @@ fetch_latest_version() {
     local tag=""
     local effective_url=""
 
-    # 1. Official GitHub 302 redirect (no API rate-limit consumption, no jq required)
+    # 1. Official GitHub 302 redirect (zero API rate-limit usage, no jq needed)
     effective_url=$(curl -fsSLI --connect-timeout 6 -m 12 -o /dev/null -w '%{url_effective}' "$GITHUB_WEB_LATEST" 2>/dev/null || true)
     if [[ "$effective_url" == *"/releases/tag/"* ]]; then
         tag="${effective_url##*/releases/tag/}"
@@ -587,7 +610,22 @@ apply_subnet_proxy_settings() {
 # Cross-Platform System Service Management
 # ==============================================================================
 
+get_active_core_bin_path() {
+    if [ -L "${INSTALL_DIR}/${CORE_BINARY_NAME}" ]; then
+        local target
+        target=$(resolve_path "${INSTALL_DIR}/${CORE_BINARY_NAME}")
+        if [ -x "$target" ]; then
+            printf '%s' "$target"
+            return 0
+        fi
+    fi
+    printf '%s' "${INSTALL_DIR}/${CORE_BINARY_NAME}"
+}
+
 create_service_file() {
+    local exec_core
+    exec_core="$(get_active_core_bin_path)"
+
     if [[ "$OS_TYPE" == "macos" ]]; then
         touch "$LOG_FILE"
         chown root:wheel "$LOG_FILE" 2>/dev/null || true
@@ -608,7 +646,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-ExecStart=${INSTALL_DIR}/${CORE_BINARY_NAME} -c ${CONFIG_FILE}
+ExecStart=${exec_core} -c ${CONFIG_FILE}
 Restart=always
 RestartSec=5s
 LimitNOFILE=1048576
@@ -621,7 +659,7 @@ EOL
 #!/sbin/openrc-run
 description="EasyTier Service with Supervisor"
 supervisor=supervise-daemon
-command="${INSTALL_DIR}/${CORE_BINARY_NAME}"
+command="${exec_core}"
 command_args="-c ${CONFIG_FILE}"
 command_user="root"
 pidfile="/var/run/${SERVICE_NAME}.pid"
@@ -643,7 +681,7 @@ EOL
     <string>${SERVICE_LABEL}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>${INSTALL_DIR}/${CORE_BINARY_NAME}</string>
+        <string>${exec_core}</string>
         <string>-c</string>
         <string>${CONFIG_FILE}</string>
     </array>
@@ -679,13 +717,13 @@ name="${SERVICE_NAME}"
 rcvar="${SERVICE_NAME}_enable"
 pidfile="/var/run/\${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-f -r -P \${pidfile} -o ${LOG_FILE} ${INSTALL_DIR}/${CORE_BINARY_NAME} -c ${CONFIG_FILE}"
+command_args="-f -r -P \${pidfile} -o ${LOG_FILE} ${exec_core} -c ${CONFIG_FILE}"
 load_rc_config \$name
 run_rc_command "\$1"
 EOL
         chmod +x "${SERVICE_FILE}"
     fi
-    msg_ok "$(t "服务单元已更新: ${SERVICE_FILE}" "Service unit updated: ${SERVICE_FILE}")"
+    msg_ok "$(t "服务单元已同步: ${SERVICE_FILE}" "Service unit synced: ${SERVICE_FILE}")"
 }
 
 is_service_running() {
@@ -699,6 +737,20 @@ is_service_running() {
         service "${SERVICE_NAME}" status >/dev/null 2>&1
     else
         pgrep -x "${CORE_BINARY_NAME}" >/dev/null 2>&1
+    fi
+}
+
+is_service_enabled() {
+    if [[ "$OS_TYPE" == "linux" ]]; then
+        systemctl is-enabled --quiet "${SERVICE_NAME}" 2>/dev/null
+    elif [[ "$OS_TYPE" == "alpine" ]]; then
+        rc-update show default 2>/dev/null | grep -q "[[:space:]]${SERVICE_NAME}[[:space:]]"
+    elif [[ "$OS_TYPE" == "macos" ]]; then
+        [ -f "${SERVICE_FILE}" ]
+    elif [[ "$OS_TYPE" == "freebsd" ]]; then
+        sysrc -n "${SERVICE_NAME}_enable" 2>/dev/null | grep -qi 'yes'
+    else
+        return 1
     fi
 }
 
@@ -799,6 +851,8 @@ log_service() {
         if [ -f "${LOG_FILE}" ]; then
             msg_info "$(t "日志文件" "Log file"): ${LOG_FILE}"
             tail -n 50 -f "${LOG_FILE}"
+        elif [ -d "/var/log/easytier" ]; then
+            tail -n 50 -f /var/log/easytier/*.log
         else
             msg_warn "$(t "日志文件尚不存在: ${LOG_FILE}" "Log file does not exist yet: ${LOG_FILE}")"
         fi
@@ -949,7 +1003,7 @@ create_shortcut() {
 }
 
 remove_shortcut() {
-    rm -f "$SHORTCUT_ET" "$SHORTCUT_ET_UPPER" "$PERMANENT_SCRIPT_PATH" "$LANG_PREF_FILE" 2>/dev/null || true
+    rm -f "$SHORTCUT_ET" "$SHORTCUT_ET_UPPER" "$PERMANENT_SCRIPT_PATH" "${SCRIPT_INSTALL_DIR}/easytier-manager.sh" "$LANG_PREF_FILE" "$PROXY_PREF_FILE" 2>/dev/null || true
 }
 
 # ==============================================================================
@@ -1039,8 +1093,17 @@ install_easytier() {
     fi
 
     mkdir -p "$INSTALL_DIR"
-    install -m 0755 "$extracted_core" "${INSTALL_DIR}/${CORE_BINARY_NAME}"
-    install -m 0755 "$extracted_cli" "${INSTALL_DIR}/${CLI_BINARY_NAME}"
+    # If /opt/easytier/bin exists from an earlier install, update it too so symlinks or direct paths stay in sync
+    if [ -d "/opt/easytier/bin" ]; then
+        install -m 0755 "$extracted_core" "/opt/easytier/bin/${CORE_BINARY_NAME}"
+        install -m 0755 "$extracted_cli" "/opt/easytier/bin/${CLI_BINARY_NAME}"
+        ln -sfn "/opt/easytier/bin/${CORE_BINARY_NAME}" "${INSTALL_DIR}/${CORE_BINARY_NAME}"
+        ln -sfn "/opt/easytier/bin/${CLI_BINARY_NAME}" "${INSTALL_DIR}/${CLI_BINARY_NAME}"
+    else
+        rm -f "${INSTALL_DIR}/${CORE_BINARY_NAME}" "${INSTALL_DIR}/${CLI_BINARY_NAME}"
+        install -m 0755 "$extracted_core" "${INSTALL_DIR}/${CORE_BINARY_NAME}"
+        install -m 0755 "$extracted_cli" "${INSTALL_DIR}/${CLI_BINARY_NAME}"
+    fi
 
     if [[ "$OS_TYPE" == "macos" ]] && command -v xattr >/dev/null 2>&1; then
         xattr -dr com.apple.quarantine "${INSTALL_DIR}/${CORE_BINARY_NAME}" "${INSTALL_DIR}/${CLI_BINARY_NAME}" 2>/dev/null || true
@@ -1067,6 +1130,61 @@ install_easytier() {
         restart_service
         sleep 1
         status_service
+    fi
+}
+
+edit_config_interactive() {
+    section_title "$(t "编辑组网配置文件" "Edit Configuration File") (${CONFIG_FILE})"
+    mkdir -p "$CONFIG_DIR"
+    if [ ! -f "$CONFIG_FILE" ]; then
+        create_default_config || return 1
+    fi
+
+    local editor="${EDITOR:-}"
+    if [ -z "$editor" ]; then
+        if command -v nano >/dev/null 2>&1; then
+            editor="nano"
+        else
+            editor="vi"
+        fi
+    fi
+
+    "$editor" "$CONFIG_FILE"
+    chmod 600 "$CONFIG_FILE" 2>/dev/null || true
+    migrate_legacy_config "$CONFIG_FILE" || true
+
+    if validate_config_with_core "$CONFIG_FILE"; then
+        msg_ok "$(t "配置文件语法与字段校验通过。" "Configuration syntax & schema validated.")"
+        if is_service_running; then
+            local restart_ans="y"
+            read -r -p "  $(t "是否立即重启服务以应用修改? [Y/n]: " "Restart service now to apply changes? [Y/n]: ")" restart_ans || true
+            restart_ans="${restart_ans:-y}"
+            if [[ "$restart_ans" == "y" || "$restart_ans" == "Y" ]]; then
+                restart_service
+                msg_ok "$(t "服务已重启。" "Service restarted.")"
+            fi
+        fi
+    fi
+}
+
+configure_mirror_proxy() {
+    section_title "$(t "设置 GitHub 下载加速镜像" "Configure GitHub Download Mirror")"
+    msg_info "$(t "当前优先镜像" "Preferred Mirror"): ${CYAN}${GITHUB_PROXY:-$(t "未指定（默认官方直连 + 自动故障回退）" "None (Official Direct + Auto Fallback)")}${NC}"
+    printf "  ${DIM}%s${NC}\n" "$(t "示例: https://gh-proxy.com  |  输入 clear 恢复默认自动策略" "Example: https://gh-proxy.com  |  Type 'clear' for default auto mode")"
+
+    local input_proxy=""
+    read -r -p "  $(t "镜像地址前缀（直接回车保持不变）: " "Mirror URL prefix (Enter to keep current): ")" input_proxy || return 0
+    if [ -z "$input_proxy" ]; then
+        return 0
+    elif [ "$input_proxy" = "clear" ] || [ "$input_proxy" = "none" ]; then
+        GITHUB_PROXY=""
+        rm -f "$PROXY_PREF_FILE" 2>/dev/null || true
+        msg_ok "$(t "已恢复默认策略（GitHub 官方直连优先 + 自动镜像兜底）。" "Restored default mode (GitHub Direct first + Auto Fallback).")"
+    else
+        GITHUB_PROXY="${input_proxy%/}"
+        mkdir -p "$SCRIPT_INSTALL_DIR" 2>/dev/null || true
+        printf '%s\n' "$GITHUB_PROXY" > "$PROXY_PREF_FILE"
+        msg_ok "$(t "已保存优先加速镜像: ${GITHUB_PROXY}" "Saved preferred mirror: ${GITHUB_PROXY}")"
     fi
 }
 
@@ -1345,8 +1463,8 @@ uninstall_easytier() {
     stop_service >/dev/null 2>&1 || true
     disable_service >/dev/null 2>&1 || true
 
-    rm -f "${SERVICE_FILE}" "${INSTALL_DIR}/${CORE_BINARY_NAME}" "${INSTALL_DIR}/${CLI_BINARY_NAME}"
-    rm -rf "${CONFIG_DIR}"
+    rm -f "${SERVICE_FILE}" "/Library/LaunchDaemons/io.easytier.core.plist" "${INSTALL_DIR}/${CORE_BINARY_NAME}" "${INSTALL_DIR}/${CLI_BINARY_NAME}"
+    rm -rf "${CONFIG_DIR}" "/opt/easytier" "/var/log/easytier"
 
     local rm_et="n"
     read -r -p "  $(t "是否同时移除 et / ET 管理命令? [y/N]: " "Also remove et / ET shortcut & manager script? [y/N]: ")" rm_et || true
@@ -1366,7 +1484,7 @@ uninstall_easytier() {
 # ==============================================================================
 
 render_dashboard() {
-    local ver_raw ver_badge svc_badge net_summary lang_badge
+    local ver_raw ver_badge svc_badge boot_badge net_summary lang_badge
     if ver_raw=$(get_installed_version); then
         ver_badge="${GREEN}${ver_raw}${NC}"
     else
@@ -1379,6 +1497,12 @@ render_dashboard() {
         svc_badge="${YELLOW}○ $(t "未运行" "Stopped")${NC}"
     fi
 
+    if is_service_enabled; then
+        boot_badge="${GREEN}$(t "已开启" "Enabled")${NC}"
+    else
+        boot_badge="${DIM}$(t "未开启" "Disabled")${NC}"
+    fi
+
     net_summary=$(get_network_summary)
     if [ "$UI_LANG" = "en" ]; then
         lang_badge="EN ⇄ 中文 [L]"
@@ -1387,27 +1511,29 @@ render_dashboard() {
     fi
 
     printf "${CYAN}╭─────────────────────────────────────────────────────────────────${NC}\n"
-    printf "${CYAN}│${NC}  ${BOLD}${WHITE}EasyTier Manager${NC} · %s   ${DIM}[%s]${NC}\n" \
-        "$(t "跨平台官方核心组网控制台" "Official P2P Mesh Console")" "$lang_badge"
+    printf "${CYAN}│${NC}  ${BOLD}${WHITE}EasyTier Manager${NC} ${DIM}v%s${NC} · %s   ${CYAN}[%s]${NC}\n" \
+        "$MANAGER_VERSION" "$(t "官方核心组网控制台" "Official P2P Mesh Console")" "$lang_badge"
     printf "${CYAN}├─────────────────────────────────────────────────────────────────${NC}\n"
     printf "${CYAN}│${NC}  %s : ${CYAN}%s${NC}    %s : %b\n" \
         "$(t "系统平台" "Platform")" "${OS_TYPE} ($(uname -m))" \
         "$(t "核心版本" "Core Ver")" "$ver_badge"
-    printf "${CYAN}│${NC}  %s : %b        %s : ${WHITE}%s${NC}\n" \
+    printf "${CYAN}│${NC}  %s : %b    %s : %b\n" \
         "$(t "服务状态" "Service ")" "$svc_badge" \
-        "$(t "组网节点" "Network ")" "$net_summary"
+        "$(t "开机自启" "AutoBoot")" "$boot_badge"
+    printf "${CYAN}│${NC}  %s : ${WHITE}%s${NC}    ${DIM}(%s)${NC}\n" \
+        "$(t "当前组网" "Network ")" "$net_summary" "$CONFIG_FILE"
     printf "${CYAN}╰─────────────────────────────────────────────────────────────────${NC}\n"
 }
 
 print_cli_help() {
     cat << EOF
-EasyTier Manager (et) — https://github.com/${INSTALLER_REPO}
+EasyTier Manager (et v${MANAGER_VERSION}) — https://github.com/${INSTALLER_REPO}
 
 Usage / 用法:
-  sudo et                  $(t "打开交互式控制台菜单" "Open interactive management console")
+  sudo et                  $(t "打开中英双语交互式控制台" "Open bilingual interactive console")
   sudo et upgrade          $(t "直接安装或升级至官方最新 EasyTier" "Install or upgrade official EasyTier core")
   sudo et status           $(t "查看系统服务运行状态" "Show EasyTier service status")
-  sudo et restart          $(t "重启 EasyTier 服务（自动做配置兼容检查）" "Restart EasyTier service")
+  sudo et restart          $(t "重启 EasyTier 服务（含自动配置兼容检查）" "Restart EasyTier service")
   sudo et peer             $(t "查看对端节点连接与路由表" "Show mesh peers and routes")
   sudo et log              $(t "实时查看服务运行日志" "Follow live service logs")
   sudo et self-update      $(t "在线更新 et 管理脚本自身" "Update et manager script itself")
@@ -1415,13 +1541,13 @@ Usage / 用法:
 
 Environment Variables / 环境变量:
   ET_VERSION=v2.7.2        $(t "指定安装目标版本" "Pin target EasyTier release tag")
-  ET_LANG=zh|en            $(t "临时指定界面语言" "Override UI language for current run")
+  ET_LANG=zh|en            $(t "指定界面语言" "Override UI language")
   GITHUB_PROXY=https://... $(t "自定义优先 GitHub 下载镜像前缀" "Custom GitHub mirror prefix")
 EOF
 }
 
 main() {
-    init_lang
+    init_preferences
     init_platform
 
     case "${1:-}" in
@@ -1491,25 +1617,26 @@ main() {
         render_dashboard
 
         printf "\n  ${BOLD}${BLUE}%s${NC}\n" "$(t "安装与组网" "Deployment & Mesh")"
-        printf "    ${CYAN}[1]${NC} %s\n" "$(t "安装 / 更新 EasyTier 官方核心 (v2.7.2+)" "Install / Upgrade Official EasyTier Core (v2.7.2+)")"
-        printf "    ${CYAN}[2]${NC} %s\n" "$(t "部署新网络（创始服务节点）" "Deploy New Mesh Network (Server / Seed Node)")"
-        printf "    ${CYAN}[3]${NC} %s\n" "$(t "加入现有 EasyTier 组网网络" "Join Existing EasyTier Mesh Network")"
+        printf "    ${CYAN}[1]${NC}  %s\n" "$(t "安装 / 更新 EasyTier 官方核心 (v2.7.2+)" "Install / Upgrade Official EasyTier Core (v2.7.2+)")"
+        printf "    ${CYAN}[2]${NC}  %s\n" "$(t "部署新网络（创始服务节点）" "Deploy New Mesh Network (Server / Seed Node)")"
+        printf "    ${CYAN}[3]${NC}  %s\n" "$(t "加入现有 EasyTier 组网网络" "Join Existing EasyTier Mesh Network")"
 
         printf "\n  ${BOLD}${BLUE}%s${NC}\n" "$(t "配置与运维" "Configuration & Operations")"
-        printf "    ${CYAN}[4]${NC} %s\n" "$(t "配置子网代理与网段映射" "Configure Subnet Proxy & CIDR Mapping")"
-        printf "    ${CYAN}[5]${NC} %s\n" "$(t "服务启停与开机自启管理" "Service Control & Auto-Start")"
-        printf "    ${CYAN}[6]${NC} %s\n" "$(t "查看当前 TOML 配置文件" "View Current TOML Configuration")"
-        printf "    ${CYAN}[7]${NC} %s\n" "$(t "查看对端节点与路由状态" "Inspect Mesh Peers & Route Table")"
+        printf "    ${CYAN}[4]${NC}  %s\n" "$(t "配置子网代理与网段映射" "Configure Subnet Proxy & CIDR Mapping")"
+        printf "    ${CYAN}[5]${NC}  %s\n" "$(t "服务控制与日志中心 (启动/停止/自启/日志)" "Service Control & Live Logs")"
+        printf "    ${CYAN}[6]${NC}  %s\n" "$(t "查看 / 在线编辑配置文件" "View / Edit TOML Configuration")"
+        printf "    ${CYAN}[7]${NC}  %s\n" "$(t "查看本机、对端节点与路由表" "Inspect Node, Mesh Peers & Route Table")"
 
-        printf "\n  ${BOLD}${BLUE}%s${NC}\n" "$(t "系统与维护" "Maintenance")"
-        printf "    ${CYAN}[8]${NC} %s\n" "$(t "卸载 EasyTier" "Uninstall EasyTier")"
-        printf "    ${CYAN}[9]${NC} %s\n" "$(t "更新 et 管理脚本自身" "Self-Update et Manager Script")"
-        printf "    ${CYAN}[L]${NC} %s\n" "$(t "Switch to English Interface" "切换为中文界面")"
-        printf "    ${DIM}[0]${NC} %s\n" "$(t "退出控制台" "Exit Console")"
+        printf "\n  ${BOLD}${BLUE}%s${NC}\n" "$(t "系统与维护" "System & Maintenance")"
+        printf "    ${CYAN}[8]${NC}  %s\n" "$(t "设置 GitHub 下载加速镜像" "Configure GitHub Download Mirror")"
+        printf "    ${CYAN}[9]${NC}  %s\n" "$(t "在线更新 et 管理脚本自身" "Self-Update et Manager Script")"
+        printf "    ${CYAN}[10]${NC} %s\n" "$(t "彻底卸载 EasyTier" "Uninstall EasyTier")"
+        printf "    ${CYAN}[L]${NC}  %s\n" "$(t "Switch to English Interface (切换英文)" "切换为中文界面 (Switch to Chinese)")"
+        printf "    ${DIM}[0]${NC}  %s\n" "$(t "退出控制台" "Exit Console")"
         hr_line
 
         local choice=""
-        if ! read -r -p "  $(t "请输入选项 [0-9 / L]: " "Select option [0-9 / L]: ")" choice; then
+        if ! read -r -p "  $(t "请输入选项 [0-10 / L]: " "Select option [0-10 / L]: ")" choice; then
             echo ""
             exit 0
         fi
@@ -1529,17 +1656,26 @@ main() {
                 else
                     msg_warn "$(t "配置文件尚不存在: ${CONFIG_FILE}" "Configuration file not found: ${CONFIG_FILE}")"
                 fi
+                echo ""
+                local edit_ans="n"
+                read -r -p "  $(t "是否调用编辑器修改此配置? [y/N]: " "Open in text editor to modify? [y/N]: ")" edit_ans || true
+                if [[ "$edit_ans" == "y" || "$edit_ans" == "Y" ]]; then
+                    edit_config_interactive
+                fi
                 ;;
             7)
                 if check_installed; then
+                    section_title "$(t "本机节点状态 (Node)" "Local Node Info")"
+                    "${INSTALL_DIR}/${CLI_BINARY_NAME}" node 2>/dev/null || true
                     section_title "$(t "对端节点连接状态 (Peers)" "Mesh Peers")"
                     "${INSTALL_DIR}/${CLI_BINARY_NAME}" peer
                     section_title "$(t "虚拟网路由表 (Routes)" "Mesh Routes")"
                     "${INSTALL_DIR}/${CLI_BINARY_NAME}" route 2>/dev/null || true
                 fi
                 ;;
-            8) uninstall_easytier ;;
+            8) configure_mirror_proxy ;;
             9) update_self_script ;;
+            10) uninstall_easytier ;;
             l|L)
                 toggle_lang
                 continue
@@ -1548,7 +1684,7 @@ main() {
                 exit 0
                 ;;
             *)
-                msg_err "$(t "无效输入，请输入 0-9 或 L。" "Invalid input. Please enter 0-9 or L.")"
+                msg_err "$(t "无效输入，请输入 0-10 或 L。" "Invalid input. Please enter 0-10 or L.")"
                 ;;
         esac
         printf "\n  ${DIM}%s${NC}" "$(t "按任意键返回主菜单..." "Press any key to return to main menu...")"

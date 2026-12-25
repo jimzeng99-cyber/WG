@@ -3,11 +3,11 @@ set -Eeuo pipefail
 
 # ==============================================================================
 # EasyTier Manager (et) — One-Command Shortcut Bootstrapper
-# Repository : https://github.com/jimzeng99-cyber/easytier-installer
+# Repository : https://github.com/jimzeng99-cyber/WG
 # Upstream   : https://github.com/EasyTier/EasyTier (100% Official Releases)
 # ==============================================================================
 
-SCRIPT_URL="${SCRIPT_URL:-https://raw.githubusercontent.com/jimzeng99-cyber/easytier-installer/main/easytier.sh}"
+SCRIPT_URL="${SCRIPT_URL:-https://raw.githubusercontent.com/jimzeng99-cyber/WG/main/easytier.sh}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/sbin}"
 BIN_DIR="${BIN_DIR:-/usr/local/bin}"
 SCRIPT_PATH="${SCRIPT_PATH:-$INSTALL_DIR/easytier.sh}"
@@ -117,7 +117,7 @@ download_menu_script() {
   if [ -z "${FORCE_REMOTE:-}" ] && [ -f "${0:-}" ]; then
     local script_dir
     script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd || true)"
-    if [ -n "$script_dir" ] && [ -f "${script_dir}/easytier.sh" ] && [ "$SCRIPT_URL" = "https://raw.githubusercontent.com/jimzeng99-cyber/easytier-installer/main/easytier.sh" ]; then
+    if [ -n "$script_dir" ] && [ -f "${script_dir}/easytier.sh" ] && [ "$SCRIPT_URL" = "https://raw.githubusercontent.com/jimzeng99-cyber/WG/main/easytier.sh" ]; then
       cp "${script_dir}/easytier.sh" "$target"
       if is_valid_shell_script "$target"; then
         log_ok "$(t "已加载同目录本地脚本: ${script_dir}/easytier.sh" "Loaded local script: ${script_dir}/easytier.sh")"
@@ -202,7 +202,7 @@ main() {
 
   printf "\n${CYAN}╭─────────────────────────────────────────────────────────────────${NC}\n"
   printf "${CYAN}│${NC}  ${BOLD}${WHITE}EasyTier Manager Installer${NC} · %s\n" \
-    "$(t "et 跨平台控制台安装向导" "et Cross-Platform Console Bootstrapper")"
+    "$(t "et 跨平台双语控制台安装向导" "et Bilingual Console Bootstrapper")"
   printf "${CYAN}╰─────────────────────────────────────────────────────────────────${NC}\n"
 
   log_info "$(t "当前系统环境" "Detected System"): ${CYAN}${OS_NAME} ($(uname -m 2>/dev/null || echo unknown))${NC}"
@@ -234,7 +234,7 @@ main() {
 
   printf "\n${CYAN}╭─────────────────────────────────────────────────────────────────${NC}\n"
   printf "${CYAN}│${NC}  ${GREEN}✓ %s${NC}\n" "$(t "安装完成！常用命令：" "Installation complete! Quick commands:")"
-  printf "${CYAN}│${NC}    ${WHITE}sudo et${NC}            ${DIM}# %s${NC}\n" "$(t "打开可视化交互控制台（支持按 L 切换中/英文）" "Open interactive console (press L for 中文/EN)")"
+  printf "${CYAN}│${NC}    ${WHITE}sudo et${NC}            ${DIM}# %s${NC}\n" "$(t "打开可视化交互控制台（按 L 键切换中/英文）" "Open interactive console (press L for 中文/EN)")"
   printf "${CYAN}│${NC}    ${WHITE}sudo et upgrade${NC}    ${DIM}# %s${NC}\n" "$(t "一键安装 / 升级至官方最新 EasyTier" "Install or upgrade official EasyTier core")"
   printf "${CYAN}│${NC}    ${WHITE}sudo et lang en${NC}    ${DIM}# %s${NC}\n" "$(t "切换为英文界面 (zh 切回中文)" "Switch UI to English (or 'zh' for Chinese)")"
   printf "${CYAN}╰─────────────────────────────────────────────────────────────────${NC}\n"
